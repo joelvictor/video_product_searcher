@@ -4,10 +4,14 @@ import java.awt.RenderingHints
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import javax.imageio.IIOImage
 import javax.imageio.ImageIO
+import javax.imageio.ImageWriteParam
 
 /** Operações de imagem em CPU usadas na varredura (vindas do StoryShop: nitidez, dHash e recorte). */
 object FrameTools {
+    private const val JPEG_QUALITY = 0.92f
+
     /** Variância do Laplaciano (filtro anti-borrão): maior = mais nítido. */
     fun sharpness(img: BufferedImage): Double {
         val w = img.width
@@ -71,17 +75,53 @@ object FrameTools {
         }
     }
 
+    /**
+     * Cópia menor do quadro para a IA que analisa o vídeo: cabe em [maxWidth] x [maxHeight]. O quadro original, maior, fica
+     * para o recorte; como as caixas são normalizadas (0..1000), servem nos dois. Quadro que já cabe volta como veio.
+     */
+    fun fit(jpeg: ByteArray, maxWidth: Int, maxHeight: Int): ByteArray {
+        val img = read(jpeg)
+        val scale = minOf(maxWidth.toDouble() / img.width, maxHeight.toDouble() / img.height)
+        if (scale >= 1.0) return jpeg
+        val w = maxOf(1, (img.width * scale).toInt())
+        val h = maxOf(1, (img.height * scale).toInt())
+        val out = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB)
+        val g = out.createGraphics()
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+        g.drawImage(img, 0, 0, w, h, null)
+        g.dispose()
+        return toJpeg(out)
+    }
+
     fun read(jpeg: ByteArray): BufferedImage = ImageIO.read(ByteArrayInputStream(jpeg)) ?: error("imagem inválida")
 
     fun toJpeg(img: BufferedImage): ByteArray {
         val rgb = if (img.type == BufferedImage.TYPE_INT_RGB) img else BufferedImage(img.width, img.height, BufferedImage.TYPE_INT_RGB).also {
             it.createGraphics().apply { drawImage(img, 0, 0, null); dispose() }
         }
-        return ByteArrayOutputStream().also { ImageIO.write(rgb, "jpg", it) }.toByteArray()
+        // qualidade alta: o recorte é o que o usuário vê ampliado e o que vai para a busca por imagem
+        val writer = ImageIO.getImageWritersByFormatName("jpg").next()
+        val params = writer.defaultWriteParam.apply {
+            compressionMode = ImageWriteParam.MODE_EXPLICIT
+            compressionQuality = JPEG_QUALITY
+        }
+        return ByteArrayOutputStream().also { out ->
+            ImageIO.createImageOutputStream(out).use { ios ->
+                writer.output = ios
+                writer.write(null, IIOImage(rgb, null, null), params)
+            }
+            writer.dispose()
+        }.toByteArray()
     }
 
+    /**
+     * Folga em volta da caixa da IA, em fração do tamanho dela. As caixas dos modelos de visão erram alguns pontos para um
+     * lado (já saiu recorte sem a borda do produto); 15% ainda pega o produto inteiro sem virar a cena toda.
+     */
+    const val DEFAULT_MARGIN = 0.15
+
     /** Recorta [box] ([ymin, xmin, ymax, xmax] em 0..1000) com margem. Caixa inválida ou minúscula devolve o quadro inteiro. */
-    fun crop(frameJpeg: ByteArray, box: List<Int>, margin: Double = 0.08): ByteArray {
+    fun crop(frameJpeg: ByteArray, box: List<Int>, margin: Double = DEFAULT_MARGIN): ByteArray {
         if (box.size != 4) return frameJpeg
         val src = read(frameJpeg)
         val (ymin, xmin, ymax, xmax) = box.map { it.coerceIn(0, 1000) }

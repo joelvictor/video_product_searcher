@@ -91,6 +91,8 @@ export interface Store {
   displayName: string;
   domainRegex: string;
   searchDomain: string | null;
+  /** Regex das páginas de produto da loja; só elas viram oferta (busca, lista e categoria são ignoradas). */
+  productUrlRegex: string | null;
   affiliateUrlTemplate: string;
   requiredCredentialFields: CredentialField[];
   extraParams: Record<string, string>;
@@ -109,6 +111,7 @@ export interface StoreInput {
   displayName: string;
   domainRegex: string;
   searchDomain?: string | null;
+  productUrlRegex?: string | null;
   affiliateUrlTemplate: string;
   requiredCredentialFields: CredentialField[];
   extraParams: Record<string, string>;
@@ -157,6 +160,9 @@ export interface SettingView {
 /** Texto salva no painel; `null` volta ao valor do ambiente; campo ausente fica como está. */
 export type SettingsChanges = Record<string, string | null>;
 
+/** Provedores que sabem listar os próprios modelos (`GET /api/settings/models/{provedor}`). */
+export type ModelsTarget = "alibaba" | "amd" | "deepseek" | "groq";
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -200,6 +206,13 @@ export function createApiClient(baseUrl: string, getPassword: () => string | nul
       request<void>(`/api/searches/${id}/frames`, { method: "POST", body: JSON.stringify({ frames }) }),
     switchOffer: (id: string, itemId: string, index: number) =>
       request<SearchItem>(`/api/searches/${id}/items/${itemId}/offer`, { method: "POST", body: JSON.stringify({ index }) }),
+    /** Refaz a busca nas lojas com a configuração de agora: só os itens sem oferta, ou todos (`all`). */
+    retrySearch: (id: string, all: boolean) =>
+      request<void>(`/api/searches/${id}/retry`, { method: "POST", body: JSON.stringify({ all }) }),
+    /** Refaz a análise do vídeo guardado com a IA de agora (busca automática). */
+    reanalyzeSearch: (id: string) => request<void>(`/api/searches/${id}/reanalyze`, { method: "POST" }),
+    /** Tira um produto da busca. */
+    deleteItem: (id: string, itemId: string) => request<void>(`/api/searches/${id}/items/${itemId}`, { method: "DELETE" }),
     deleteSearch: (id: string) => request<void>(`/api/searches/${id}`, { method: "DELETE" }),
     stores: () => request<Store[]>("/api/stores"),
     saveCredential: (id: string, input: CredentialInput) =>
@@ -208,6 +221,8 @@ export function createApiClient(baseUrl: string, getPassword: () => string | nul
     updateStore: (id: string, input: StoreInput) =>
       request<Store>(`/api/stores/${id}`, { method: "PUT", body: JSON.stringify(input) }),
     settings: () => request<{ settings: SettingView[] }>("/api/settings").then((r) => r.settings),
+    providerModels: (target: ModelsTarget) =>
+      request<{ models: string[] }>(`/api/settings/models/${target}`).then((r) => r.models),
     saveSettings: (values: SettingsChanges) =>
       request<{ settings: SettingView[] }>("/api/settings", { method: "PUT", body: JSON.stringify({ values }) }).then((r) => r.settings),
     createLink: (url: string) => request<CreatedLink>("/api/links", { method: "POST", body: JSON.stringify({ url }) }),

@@ -45,6 +45,9 @@ data class AnalysisResult(
 interface ProductAnalyzer {
     fun analyze(input: AnalysisInput): AnalysisResult
 
+    /** Quantos quadros cabem em um pedido (a Groq aceita no máximo 3 imagens). O lote nunca passa disso. */
+    val maxFramesPerCall: Int get() = Int.MAX_VALUE
+
     /** Transcreve áudio. Provedores sem áudio lançam [UnsupportedOperationException]. */
     fun transcribe(audio: ByteArray, mimeType: String): String
 }
@@ -57,11 +60,17 @@ object AnalysisPrompt {
         a transcrição da fala e a legenda do vídeo. Leia embalagens e textos na tela (podem estar espelhados).
         Liste TODOS os produtos comerciais visíveis ou citados: layer=PRIMARY_FOCUS quando o produto é assunto do vídeo
         (falado, segurado, apontado, em destaque) e layer=SCENE_ITEM para o resto (fundo, roupa, móveis).
-        detection_type=EXACT_BRANDED_PRODUCT para itens com marca/modelo identificáveis (cosméticos, eletrônicos, livros, suplementos…)
-        e VISUAL_FASHION_ITEM para moda, calçados, bolsas e decoração sem marca legível.
-        search_query: consulta curta em português para achar o produto numa loja (marca + produto + variação).
+        brand: só preencha quando a marca/modelo estiver legível na embalagem, no produto ou em texto na tela. A fala vem de uma
+        transcrição automática que erra palavras ("puma", "innova" etc. podem ser só ruído): nunca tire a marca apenas da fala e
+        nunca invente uma. Sem marca legível, use brand=null.
+        detection_type=EXACT_BRANDED_PRODUCT só para itens com marca/modelo legíveis (cosméticos, eletrônicos, livros, suplementos…);
+        use VISUAL_FASHION_ITEM para todo item sem marca legível: moda, calçados, bolsas, decoração, utensílios, utilidades
+        domésticas e gadgets genéricos. Esses são buscados pela imagem do produto.
+        search_query: consulta curta em português para achar o produto numa loja. Com marca: marca + produto + variação.
+        Sem marca: o tipo do produto e o que se vê nele (cor, formato, material, tamanho, função), sem nenhuma marca.
         frame_index: número do quadro deste lote em que o produto aparece melhor.
-        box_2d: [ymin, xmin, ymax, xmax] normalizado 0..1000 nesse quadro.
+        box_2d: [ymin, xmin, ymax, xmax] normalizado 0..1000 nesse quadro (y primeiro, depois x). A caixa deve cobrir o produto
+        inteiro, com as quatro bordas dele dentro da caixa, sem incluir outros produtos.
         confidence entre 0 e 1: use abaixo de 0,65 quando não tiver certeza do produto exato.
         Não invente produtos; se não houver nenhum, devolva a lista vazia.
     """.trimIndent()

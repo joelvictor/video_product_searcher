@@ -29,6 +29,58 @@ class SettingsResourceTest {
         settings.update(emptyMap())
     }
 
+    /** Servidor do provedor: responde [status]/[body] a qualquer GET e guarda (caminho, Authorization). */
+    private fun <T> withProvider(status: Int, body: String, block: (base: String, seen: List<Pair<String, String?>>) -> T): T {
+        val seen = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String?>>()
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { ex ->
+            seen += ex.requestURI.path to ex.requestHeaders.getFirst("Authorization")
+            val out = body.toByteArray()
+            ex.responseHeaders.add("Content-Type", "application/json")
+            ex.sendResponseHeaders(status, out.size.toLong())
+            ex.responseBody.use { it.write(out) }
+        }
+        server.start()
+        try {
+            return block("http://127.0.0.1:${server.address.port}", seen)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `lista os modelos pela API do provedor, em ordem, sem repetir e sem expor a chave`() =
+        withProvider(200, """{"object":"list","data":[{"id":"qwen-plus"},{"id":"qwen-max"},{"id":"qwen-plus"},{"id":""}]}""") { base, seen ->
+            api().body("""{"values":{"alibaba.base-url":"$base/compatible-mode/v1","alibaba.api-key":"sk-ali-abcd1234"}}""").put("/api/settings").then().statusCode(200)
+            val res = api().get("/api/settings/models/alibaba").then().statusCode(200).extract().asString()
+            assertEquals(listOf("qwen-max", "qwen-plus"), JsonPath(res).getList<String>("models"))
+            assertFalse(res.contains("sk-ali-abcd1234"))
+            assertEquals(listOf("/compatible-mode/v1/models" to "Bearer sk-ali-abcd1234"), seen)
+        }
+
+    @Test
+    fun `erro do provedor ao listar modelos volta como 502 com o motivo dele`() =
+        withProvider(401, """{"error":{"message":"Incorrect API key provided."}}""") { base, _ ->
+            api().body("""{"values":{"ai.amd.base-url":"$base/v1","ai.amd.api-key":"tl-chave"}}""").put("/api/settings").then().statusCode(200)
+            api().get("/api/settings/models/amd").then().statusCode(502)
+                .body("error", containsString("401")).body("error", containsString("Incorrect API key provided."))
+        }
+
+    @Test
+    fun `listar modelos exige provedor conhecido, chave salva e a senha do painel`() {
+        given().get("/api/settings/models/alibaba").then().statusCode(401)
+        api().get("/api/settings/models/outro").then().statusCode(400)
+        api().get("/api/settings/models/alibaba").then().statusCode(400).body("error", containsString("chave"))
+    }
+
+    @Test
+    fun `interpreta a lista de modelos no formato da OpenAI`() {
+        val mapper = com.fasterxml.jackson.databind.ObjectMapper()
+        assertEquals(listOf("a", "b"), ProviderModels.parse(mapper, """{"data":[{"id":"b"},{"id":"a"},{"id":"a"}]}"""))
+        assertEquals(emptyList<String>(), ProviderModels.parse(mapper, """{"data":[]}"""))
+        assertEquals(emptyList<String>(), ProviderModels.parse(mapper, "<html>"))
+    }
+
     @Test
     fun `exige a senha do painel`() {
         given().get("/api/settings").then().statusCode(401)

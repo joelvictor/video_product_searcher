@@ -21,6 +21,8 @@ class DeepSeekProductAnalyzer : ProductAnalyzer {
     @Inject lateinit var mapper: ObjectMapper
     @Inject lateinit var client: DeepSeekClient
 
+    override val maxFramesPerCall get() = framesPerCall(client.analysis)
+
     override fun analyze(input: AnalysisInput): AnalysisResult {
         val context = AnalysisPrompt.context(input)
         if (input.frames.isEmpty() && context.isBlank()) {
@@ -35,7 +37,8 @@ class DeepSeekProductAnalyzer : ProductAnalyzer {
                 "image_url" to mapOf("url" to "data:image/jpeg;base64,${Base64.getEncoder().encodeToString(f.jpeg)}"),
             )
         }
-        val body = mapOf(
+        val endpoint = client.analysis
+        val body = extraParams(endpoint) + mapOf(
             "temperature" to 0.2,
             "response_format" to mapOf("type" to "json_object"),
             "messages" to listOf(
@@ -43,7 +46,7 @@ class DeepSeekProductAnalyzer : ProductAnalyzer {
                 mapOf("role" to "user", "content" to content),
             ),
         )
-        return parseResponse(mapper, client.chat(client.analysis, body))
+        return parseResponse(mapper, client.chat(endpoint, body))
     }
 
     /** A API do DeepSeek não transcreve áudio; a transcrição usa o whisper.cpp. */
@@ -51,6 +54,12 @@ class DeepSeekProductAnalyzer : ProductAnalyzer {
         throw UnsupportedOperationException("DeepSeek não transcreve áudio")
 
     companion object {
+        /** A Groq recusa pedido de visão com mais de 3 imagens; os outros provedores não limitam. */
+        fun framesPerCall(endpoint: ChatEndpoint): Int = if (endpoint.isGroq) 3 else Int.MAX_VALUE
+
+        /** O modo JSON da DashScope (Alibaba) recusa o pedido com o pensamento ligado, e vários modelos Qwen vêm com ele ligado. */
+        fun extraParams(endpoint: ChatEndpoint): Map<String, Any> = if (endpoint.isAlibaba) mapOf("enable_thinking" to false) else emptyMap()
+
         fun parseResponse(mapper: ObjectMapper, root: JsonNode): AnalysisResult {
             val text = root.path("choices").path(0).path("message").path("content").asText("")
             if (text.isBlank()) return AnalysisResult(emptyList())

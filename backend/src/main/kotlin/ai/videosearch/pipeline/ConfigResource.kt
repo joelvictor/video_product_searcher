@@ -44,6 +44,8 @@ class ConfigResource {
             searchConfigured = when (search) {
                 "serpapi" -> settings.get(Setting.SEARCH_SERPAPI_KEY).isNotEmpty()
                 "brave" -> settings.get(Setting.SEARCH_BRAVE_KEY).isNotEmpty()
+                "alibaba" -> settings.get(Setting.ALIBABA_KEY).isNotEmpty()
+                "groq" -> settings.get(Setting.GROQ_KEY).isNotEmpty()
                 else -> deepseek.search.configured
             },
             transcription = when {

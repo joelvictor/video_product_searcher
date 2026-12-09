@@ -20,6 +20,9 @@ RUN git clone --depth 1 --branch ${WHISPER_VERSION} https://github.com/ggml-org/
 
 FROM eclipse-temurin:21-jre
 ARG WHISPER_MODEL=base
+# Mudar este valor (ex.: a data) refaz a camada abaixo e instala o yt-dlp mais novo. Sem isso o Docker reaproveita o cache e
+# o yt-dlp envelhece: TikTok, Instagram e outros mudam toda semana e o yt-dlp velho passa a dar "No video formats found".
+ARG YTDLP_REFRESH=20261124
 # ffmpeg (quadros e áudio), yt-dlp num venv isolado (vídeos por link) e Deno, que o yt-dlp usa para o YouTube
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg curl unzip python3 python3-venv libgomp1 ca-certificates \
  && python3 -m venv /opt/yt-dlp && /opt/yt-dlp/bin/pip install --no-cache-dir --upgrade "yt-dlp[default]" \

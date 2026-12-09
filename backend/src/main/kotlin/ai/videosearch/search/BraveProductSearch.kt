@@ -36,9 +36,8 @@ class BraveProductSearch : ProductSearch {
     lateinit var baseUrl: String
 
     override fun searchInDomain(domain: String, query: String, limit: Int): List<SearchHit> {
-        if (apiKey.isBlank()) return emptyList()
-        val json = get("q=${enc("site:$domain $query")}&country=br&search_lang=pt&count=20")
-        return parseResults(json, domain, limit)
+        if (apiKey.isBlank()) throw SearchNotConfiguredException("Chave do Brave Search não configurada")
+        return parseResults(get(queryParams(domain, query)), domain, limit)
     }
 
     override fun visualSearch(image: VisualQuery, limit: Int): List<SearchHit> = emptyList()
@@ -56,9 +55,11 @@ class BraveProductSearch : ProductSearch {
         return mapper.readTree(res.body())
     }
 
-    private fun enc(s: String) = URLEncoder.encode(s, StandardCharsets.UTF_8)
-
     companion object {
+        /** O Brave só aceita `pt-br`/`pt-pt` em `search_lang`; `pt` devolve 422. */
+        fun queryParams(domain: String, query: String) =
+            "q=${URLEncoder.encode("site:$domain $query", StandardCharsets.UTF_8)}&country=br&search_lang=pt-br&count=20"
+
         fun parseResults(json: JsonNode, domain: String, limit: Int): List<SearchHit> =
             json.path("web").path("results").mapNotNull { r ->
                 val link = r.path("url").asText(null) ?: return@mapNotNull null

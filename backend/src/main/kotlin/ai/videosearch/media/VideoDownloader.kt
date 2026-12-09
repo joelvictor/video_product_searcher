@@ -67,7 +67,7 @@ class VideoDownloader {
             "--restrict-filenames", "--no-mtime", "--socket-timeout", "20", "--retries", "2",
             "--max-filesize", maxBytes.toString(),
             "--match-filter", matchFilter(maxDuration),
-            "-f", "bv*[height<=720]+ba/b[height<=720]/bv*+ba/b",
+            *FORMAT_ARGS.toTypedArray(),
             "--merge-output-format", "mp4",
             "--write-info-json",
             "-o", dir.resolve("video.%(ext)s").toString(),
@@ -195,6 +195,12 @@ class VideoDownloader {
     }
 
     companion object {
+        /**
+         * Melhor vídeo com o menor lado até 720 px (`res` do yt-dlp é a menor dimensão): 1280x720 na horizontal e
+         * 720x1280 na vertical. Filtrar por `height<=720` derrubava Shorts, Reels e TikTok para 360x640.
+         */
+        val FORMAT_ARGS = listOf("-f", "bv*+ba/b", "-S", "res:1080")
+
         private val PASS_ENV = setOf("PATH", "LANG", "LC_ALL", "TZ", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS")
 
         /** Sem ao vivo e até N segundos; `<=?` deixa passar quando o site não informa a duração. O yt-dlp não aceita parênteses. */
@@ -214,6 +220,11 @@ class VideoDownloader {
             return allowed.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.any { h == it || h.endsWith(".$it") }
         }
 
+        /** Nome do site da linha `ERROR: [Site] ...` do yt-dlp; sem ela, "O site". */
+        private fun site(output: String): String =
+            Regex("""\[(TikTok|Instagram|Facebook|Twitter|Pinterest|Kwai|Vimeo)]""", RegexOption.IGNORE_CASE).find(output)?.groupValues?.get(1)
+                ?.let { if (it.equals("twitter", true)) "O X (Twitter)" else "O ${it.replaceFirstChar { c -> c.uppercase() }}" } ?: "O site"
+
         /** Mensagem amigável a partir da saída do yt-dlp. */
         fun explain(output: String): String {
             val o = output.lowercase()
@@ -221,6 +232,8 @@ class VideoDownloader {
                 "does not pass filter" in o || "skipping" in o && "duration" in o -> "O vídeo é longo demais ou é uma transmissão ao vivo."
                 "max-filesize" in o || "larger than max-filesize" in o || "file is larger" in o -> "O vídeo passa do limite de tamanho."
                 "sign in to confirm" in o || "not a bot" in o -> "O YouTube bloqueou o download automático deste servidor (pede confirmação de que não é robô). Baixe o vídeo e envie pelo upload."
+                // o site entregou uma verificação anti-robô (captcha) a este servidor: o yt-dlp só vê uma página sem vídeo
+                "no video formats found" in o -> "${site(output)} bloqueou o download automático deste servidor (verificação anti-robô) ou o post não tem vídeo. Baixe o vídeo e envie pelo upload."
                 "login" in o || "private" in o || "cookies" in o || "rate-limit" in o -> "Esse post é privado ou a rede pediu login. Baixe o vídeo e envie pelo upload."
                 "unsupported url" in o -> "Esse link não é de um vídeo suportado."
                 "not available" in o || "404" in o -> "O vídeo não está disponível (removido ou restrito)."

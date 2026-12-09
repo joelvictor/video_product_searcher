@@ -121,6 +121,7 @@ function toInput(s?: Store): StoreInput {
     displayName: s?.displayName ?? "",
     domainRegex: s?.domainRegex ?? "",
     searchDomain: s?.searchDomain ?? "",
+    productUrlRegex: s?.productUrlRegex ?? "",
     affiliateUrlTemplate: s?.affiliateUrlTemplate ?? "",
     requiredCredentialFields: s?.requiredCredentialFields ?? [{ field: "affiliate_id", label: "Seu ID de afiliado", required: true }],
     extraParams: s?.extraParams ?? {},
@@ -170,6 +171,7 @@ function PlatformForm({ store, onSaved }: { store?: Store; onSaved: (s: Store) =
         <Field id="regex" label="Regex do domínio" value={form.domainRegex} onChange={set("domainRegex")} placeholder="(minhaloja\.com\.br)" />
         <Field id="search" label="Domínio de busca" value={form.searchDomain ?? ""} onChange={set("searchDomain")} placeholder="minhaloja.com.br" />
       </div>
+      <Field id="product" label="Regex da página de produto (opcional)" value={form.productUrlRegex ?? ""} onChange={set("productUrlRegex")} placeholder="/p/[a-z0-9]+" />
       <Field id="tpl" label="Template do link afiliado" value={form.affiliateUrlTemplate} onChange={set("affiliateUrlTemplate")} placeholder="https://loja.com/r?url={encoded_original_url}&id={influencer.affiliate_id}" />
       <Field id="help" label="Link do portal de afiliados (opcional)" value={form.helpUrl ?? ""} onChange={set("helpUrl")} placeholder="https://afiliados.minhaloja.com.br" inputMode="url" />
       <Field id="pkg" label="Pacote do app Android (opcional)" value={form.androidIntentPackage ?? ""} onChange={set("androidIntentPackage")} />

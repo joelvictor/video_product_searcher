@@ -6,6 +6,7 @@ import jakarta.ws.rs.Consumes
 import jakarta.ws.rs.GET
 import jakarta.ws.rs.PUT
 import jakarta.ws.rs.Path
+import jakarta.ws.rs.PathParam
 import jakarta.ws.rs.Produces
 import jakarta.ws.rs.core.MediaType
 import java.net.URI
@@ -33,8 +34,15 @@ data class SettingsInput(val values: Map<String, String?> = emptyMap())
 class SettingsResource {
     @Inject lateinit var settings: RuntimeSettings
 
+    @Inject lateinit var models: ProviderModels
+
     @GET
     fun get() = view()
+
+    /** Modelos que o provedor oferece, para escolher na tela. A chave e o endereço são os já salvos. */
+    @GET
+    @Path("/models/{target}")
+    fun models(@PathParam("target") target: String) = mapOf("models" to models.list(target))
 
     @PUT
     fun update(input: SettingsInput): SettingsView {

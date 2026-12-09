@@ -20,6 +20,7 @@ data class StoreView(
     val displayName: String,
     val domainRegex: String,
     val searchDomain: String?,
+    val productUrlRegex: String?,
     val affiliateUrlTemplate: String,
     val requiredCredentialFields: List<CredentialField>,
     val extraParams: Map<String, String>,
@@ -39,6 +40,7 @@ data class PlatformInput(
     val displayName: String = "",
     val domainRegex: String = "",
     val searchDomain: String? = null,
+    val productUrlRegex: String? = null,
     val affiliateUrlTemplate: String = "",
     val requiredCredentialFields: List<CredentialField> = emptyList(),
     val extraParams: Map<String, String> = emptyMap(),
@@ -101,6 +103,9 @@ class StoresResource {
         p.displayName = i.displayName.trim()
         p.domainRegex = i.domainRegex.trim()
         p.searchDomain = i.searchDomain?.trim()?.removePrefix("https://")?.removePrefix("http://")?.trimEnd('/')?.ifBlank { null }
+        p.productUrlRegex = i.productUrlRegex?.trim()?.ifBlank { null }?.also { r ->
+            runCatching { Regex(r) }.getOrElse { throw BadRequestException("Regex da página de produto inválida.") }
+        }
         p.affiliateUrlTemplate = i.affiliateUrlTemplate.trim()
         p.requiredCredentialFields = i.requiredCredentialFields.filter { it.field.isNotBlank() }
         p.extraParams = i.extraParams
@@ -116,7 +121,7 @@ class StoresResource {
         val values = c?.values ?: emptyMap()
         val configured = p.requiredCredentialFields.filter { it.required }.all { !values[it.field].isNullOrBlank() }
         return StoreView(
-            p.id, p.slug, p.displayName, p.domainRegex, p.searchDomain, p.affiliateUrlTemplate, p.requiredCredentialFields,
+            p.id, p.slug, p.displayName, p.domainRegex, p.searchDomain, p.productUrlRegex, p.affiliateUrlTemplate, p.requiredCredentialFields,
             p.extraParams, p.androidIntentPackage, p.helpUrl, p.isActive, values, c?.isEnabled ?: false, c?.priority ?: 100, configured,
         )
     }

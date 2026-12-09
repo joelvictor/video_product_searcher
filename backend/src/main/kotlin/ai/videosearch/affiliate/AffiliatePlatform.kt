@@ -56,6 +56,10 @@ class AffiliatePlatform : PanacheEntityBase {
     @Column(name = "android_intent_package")
     var androidIntentPackage: String? = null
 
+    /** Regex (sobre a URL inteira) das páginas de produto da loja; sem ela, qualquer link da loja vale como oferta. */
+    @Column(name = "product_url_regex")
+    var productUrlRegex: String? = null
+
     /** Portal de afiliados da loja, onde o usuário encontra o próprio ID. */
     @Column(name = "help_url")
     var helpUrl: String? = null
@@ -64,6 +68,12 @@ class AffiliatePlatform : PanacheEntityBase {
     var createdAt: OffsetDateTime? = null
 
     fun matches(url: String): Boolean = Regex(domainRegex, RegexOption.IGNORE_CASE).containsMatchIn(url)
+
+    /** A URL é a página de um produto (e não uma busca, lista, categoria ou blog da loja)? */
+    fun isProductUrl(url: String): Boolean {
+        val pattern = productUrlRegex
+        return pattern.isNullOrBlank() || Regex(pattern).containsMatchIn(url)
+    }
 
     companion object : PanacheCompanionBase<AffiliatePlatform, UUID> {
         fun active(): List<AffiliatePlatform> = list("isActive", true)

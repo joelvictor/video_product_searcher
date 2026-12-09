@@ -88,6 +88,9 @@ data class SearchDetail(
 
 data class UrlRequest(val url: String = "", val mode: SearchMode = SearchMode.AUTO)
 data class ManualRequest(val frames: List<ManualFrame> = emptyList())
+
+/** `all` refaz também os itens que já têm oferta; sem ele, só os que não acharam. */
+data class RetryRequest(val all: Boolean = false)
 data class SwitchOfferRequest(val index: Int = 0)
 
 @Path("/api/searches")
@@ -165,6 +168,26 @@ class SearchResource {
         return Response.accepted().build()
     }
 
+    /**
+     * Refaz a busca nas lojas dos produtos desta busca, com o provedor e os modelos de Configurações de agora. Serve
+     * depois de trocar de provedor ou de corrigir uma chave, sem enviar o vídeo de novo.
+     */
+    @POST
+    @Path("/{id}/retry")
+    @Consumes(MediaType.APPLICATION_JSON)
+    fun retry(@PathParam("id") id: UUID, req: RetryRequest?): Response {
+        pipeline.enqueueRetry(id, onlyFailed = req?.all != true)
+        return Response.accepted().build()
+    }
+
+    /** Refaz a análise do vídeo guardado com a IA de agora (só busca automática): troca os itens automáticos pelos novos. */
+    @POST
+    @Path("/{id}/reanalyze")
+    fun reanalyze(@PathParam("id") id: UUID): Response {
+        pipeline.enqueueReanalyze(id)
+        return Response.accepted().build()
+    }
+
     /** Troca a oferta principal por uma alternativa e gera o link afiliado dela (como a troca de loja do StoryShop). */
     @POST
     @Path("/{id}/items/{itemId}/offer")
@@ -192,6 +215,26 @@ class SearchResource {
             i.note = null
         }
         return get(id).items.first { it.id == itemId }
+    }
+
+    /**
+     * Tira um produto da busca (detecção errada, repetido, sem interesse). Apaga o recorte e o quadro dele se nenhum outro
+     * produto os usa. O link curto já criado continua valendo, para não quebrar o que já foi compartilhado.
+     */
+    @DELETE
+    @Path("/{id}/items/{itemId}")
+    @Transactional
+    fun deleteItem(@PathParam("id") id: UUID, @PathParam("itemId") itemId: UUID): Response {
+        val s = Search.findById(id) ?: throw NotFoundException()
+        if (s.status in setOf(SearchStatus.DOWNLOADING, SearchStatus.PROCESSING)) throw IllegalStateException("Aguarde a busca terminar para excluir produtos.")
+        val item = SearchItem.findById(itemId)?.takeIf { it.searchId == id } ?: throw NotFoundException()
+        item.delete()
+        SearchItem.flush()
+        val others = SearchItem.ofSearch(id)
+        listOfNotNull(item.cropKey, item.frameKey).distinct()
+            .filter { key -> others.none { it.cropKey == key || it.frameKey == key } }
+            .forEach(storage::delete)
+        return Response.noContent().build()
     }
 
     @DELETE

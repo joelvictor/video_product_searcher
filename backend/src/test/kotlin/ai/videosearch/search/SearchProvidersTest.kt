@@ -34,6 +34,15 @@ class SearchProvidersTest {
     }
 
     @Test
+    fun `Brave pede resultados em portugues do Brasil`() {
+        // o Brave só aceita pt-br ou pt-pt; "pt" devolve 422 e a busca inteira falha
+        val params = BraveProductSearch.queryParams("shopee.com.br", "pasta d'água")
+        assertTrue("search_lang=pt-br" in params.split('&'), params)
+        assertTrue("country=br" in params.split('&'), params)
+        assertTrue(params.contains("q=site%3Ashopee.com.br+pasta+d%27%C3%A1gua"), params)
+    }
+
+    @Test
     fun `DeepSeek junta fontes da ferramenta e citacoes sem repetir URL`() {
         val root = mapper.readTree(
             """{"choices":[{"message":{"content":"Encontrei na Amazon.",
@@ -62,6 +71,41 @@ class SearchProvidersTest {
         assertEquals("https://img.magalu/serum.jpg", hits[2].imageUrl)
         // a busca por domínio filtra depois pelo host da loja
         assertEquals(2, hits.count { hostMatchesDomain(hostOf(it.url), "amazon.com.br") })
+    }
+
+    @Test
+    fun `DeepSeek descreve os tokens consumidos pela busca`() {
+        val completo = mapper.readTree("""{"usage":{"prompt_tokens":1200,"completion_tokens":300,"total_tokens":1500}}""")
+        assertEquals("1500 tokens (entrada 1200, saída 300)", DeepSeekProductSearch.describeUsage(completo))
+        // sem o total, soma entrada e saída
+        val semTotal = mapper.readTree("""{"usage":{"prompt_tokens":10,"completion_tokens":5}}""")
+        assertEquals("15 tokens (entrada 10, saída 5)", DeepSeekProductSearch.describeUsage(semTotal))
+        // provedor que não informa o consumo
+        assertEquals("consumo de tokens não informado pelo provedor", DeepSeekProductSearch.describeUsage(mapper.readTree("""{"choices":[]}""")))
+    }
+
+    @Test
+    fun `resposta sem busca executada e erro, nao ausencia do produto`() {
+        // provedor que ignorou a ferramenta deepseek_web_search e respondeu de cabeça: sem chamadas nem citações
+        val semBusca = mapper.readTree("""{"choices":[{"message":{"content":"Procure na Amazon."}}]}""")
+        val e = org.junit.jupiter.api.assertThrows<IllegalStateException> { DeepSeekProductSearch.ensureSearched(semBusca) }
+        assertTrue(e.message!!.contains("não executou a busca"), e.message)
+        // busca que rodou e não achou nada é um resultado vazio legítimo
+        val vazia = mapper.readTree("""{"choices":[{"message":{"server_tool_calls":[{"kind":"search","sources":[]}]}}]}""")
+        DeepSeekProductSearch.ensureSearched(vazia)
+        val citada = mapper.readTree("""{"choices":[{"message":{"annotations":[{"url_citation":{"url":"https://a.com/p"}}]}}]}""")
+        DeepSeekProductSearch.ensureSearched(citada)
+    }
+
+    @Test
+    fun `pedido de busca nao manda thinking para a AMD, que o recusa`() {
+        val content = listOf(mapOf("type" to "text", "text" to "x"))
+        val padrao = DeepSeekProductSearch.requestBody(content, amd = false)
+        assertEquals(mapOf("type" to "disabled"), padrao["thinking"])
+        val amd = DeepSeekProductSearch.requestBody(content, amd = true)
+        assertFalse(amd.containsKey("thinking"))
+        // a ferramenta de busca vai nos dois: sem ela não há busca
+        assertEquals(listOf(mapOf("type" to "deepseek_web_search")), amd["tools"])
     }
 
     @Test

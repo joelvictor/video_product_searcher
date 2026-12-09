@@ -59,7 +59,7 @@ class VideoScanner {
             ProcessRunner.check(
                 listOf(
                     ffmpeg, "-y", "-v", "error", "-i", video.toString(),
-                    "-vf", "fps=$sampleFps,scale='min(960,iw)':-2", "-q:v", "3", dir.resolve("f%05d.jpg").toString(),
+                    "-vf", "fps=$sampleFps,scale='min($SCAN_WIDTH,iw)':-2", "-q:v", "2", dir.resolve("f%05d.jpg").toString(),
                 ),
                 timeout,
             )
@@ -111,4 +111,13 @@ class VideoScanner {
         )
         out.takeIf { Files.exists(it) && Files.size(it) > 4096 }
     }.getOrNull()
+
+    companion object {
+        /** Largura máxima dos quadros da varredura: é deles que sai o recorte do produto, então ficam em alta resolução. */
+        const val SCAN_WIDTH = 1280
+
+        /** Tamanho que a IA recebe de cada quadro (o mesmo de antes): mais pixels só encareceriam e atrasariam a análise. */
+        const val ANALYSIS_WIDTH = 960
+        const val ANALYSIS_HEIGHT = 1280
+    }
 }

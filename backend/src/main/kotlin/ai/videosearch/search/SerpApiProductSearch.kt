@@ -33,7 +33,7 @@ class SerpApiProductSearch : ProductSearch {
     lateinit var baseUrl: String
 
     override fun searchInDomain(domain: String, query: String, limit: Int): List<SearchHit> {
-        if (apiKey.isBlank()) return emptyList()
+        if (apiKey.isBlank()) throw SearchNotConfiguredException("Chave do SerpAPI não configurada")
         val json = get("engine=google&gl=br&hl=pt-br&num=10&q=${enc("site:$domain $query")}")
         return json.path("organic_results").mapNotNull { r ->
             val link = r.path("link").asText(null) ?: return@mapNotNull null
