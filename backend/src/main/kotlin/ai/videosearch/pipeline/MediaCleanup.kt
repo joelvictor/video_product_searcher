@@ -26,11 +26,11 @@ class MediaCleanup {
     @Scheduled(every = "30m", delayed = "1m", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
     fun run() {
         val before = OffsetDateTime.now().minus(retention)
-        val expired = QuarkusTransaction.requiringNew().call { Search.withExpiredMedia(before).map { it.id to it.videoKey } }
+        val expired = QuarkusTransaction.requiringNew().call { Search.withExpiredMedia(before).map { it.id to listOfNotNull(it.videoKey, it.hqVideoKey?.takeIf { k -> k != it.videoKey }) } }
         var deleted = 0
-        expired.forEach { (id, key) ->
+        expired.forEach { (id, keys) ->
             // só marca como apagado depois que o arquivo saiu; se falhar, a próxima rodada tenta de novo
-            runCatching { key?.let(storage::delete) }
+            runCatching { keys.forEach(storage::delete) }
                 .onSuccess {
                     QuarkusTransaction.requiringNew().run { Search.findById(id)?.mediaDeleted = true }
                     deleted++

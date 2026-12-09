@@ -48,6 +48,10 @@ class Search : PanacheEntityBase {
     @Column(name = "video_key")
     var videoKey: String? = null
 
+    /** Cópia na maior resolução disponível (só para links de redes sociais), usada para recortar as áreas. */
+    @Column(name = "hq_video_key")
+    var hqVideoKey: String? = null
+
     @Column(name = "duration_seconds")
     var durationSeconds: Double? = null
 

@@ -4,7 +4,9 @@ import java.awt.RenderingHints
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import javax.imageio.IIOImage
 import javax.imageio.ImageIO
+import javax.imageio.ImageWriteParam
 
 /** Operações de imagem em CPU usadas na varredura (vindas do StoryShop: nitidez, dHash e recorte). */
 object FrameTools {
@@ -73,11 +75,39 @@ object FrameTools {
 
     fun read(jpeg: ByteArray): BufferedImage = ImageIO.read(ByteArrayInputStream(jpeg)) ?: error("imagem inválida")
 
-    fun toJpeg(img: BufferedImage): ByteArray {
+    /** JPEG com [quality] de 0 a 1 (o padrão do ImageIO, 0.75, borra detalhes de rótulo e textura nos recortes). */
+    fun toJpeg(img: BufferedImage, quality: Float = 0.92f): ByteArray {
         val rgb = if (img.type == BufferedImage.TYPE_INT_RGB) img else BufferedImage(img.width, img.height, BufferedImage.TYPE_INT_RGB).also {
             it.createGraphics().apply { drawImage(img, 0, 0, null); dispose() }
         }
-        return ByteArrayOutputStream().also { ImageIO.write(rgb, "jpg", it) }.toByteArray()
+        val writer = ImageIO.getImageWritersByFormatName("jpg").next()
+        val out = ByteArrayOutputStream()
+        try {
+            ImageIO.createImageOutputStream(out).use { stream ->
+                writer.output = stream
+                val params = writer.defaultWriteParam.apply { compressionMode = ImageWriteParam.MODE_EXPLICIT; compressionQuality = quality }
+                writer.write(null, IIOImage(rgb, null, null), params)
+            }
+        } finally {
+            writer.dispose()
+        }
+        return out.toByteArray()
+    }
+
+    /** Reduz para caber em [maxSide] no lado maior (cópia para a IA); imagem menor volta como está. */
+    fun fit(jpeg: ByteArray, maxSide: Int): ByteArray {
+        val img = read(jpeg)
+        val side = maxOf(img.width, img.height)
+        if (side <= maxSide) return jpeg
+        val w = maxOf(1, img.width * maxSide / side)
+        val h = maxOf(1, img.height * maxSide / side)
+        val small = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB).also {
+            val g = it.createGraphics()
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+            g.drawImage(img, 0, 0, w, h, null)
+            g.dispose()
+        }
+        return toJpeg(small, 0.9f)
     }
 
     /** Recorta [box] ([ymin, xmin, ymax, xmax] em 0..1000) com margem. Caixa inválida ou minúscula devolve o quadro inteiro. */

@@ -11,7 +11,8 @@ type Rect = { left: number; top: number; width: number; height: number };
 
 /**
  * Modo manual: o usuário pausa o vídeo, captura o quadro e, se quiser, arrasta sobre o vídeo para marcar a área do produto.
- * A área vai normalizada em 0..1000 ([ymin, xmin, ymax, xmax]), igual às caixas que a IA devolve.
+ * A área vai normalizada em 0..1000 ([ymin, xmin, ymax, xmax]), igual às caixas que a IA devolve: assim ela vale para
+ * qualquer resolução, e o servidor tira o print do mesmo instante na cópia do vídeo em resolução máxima.
  */
 export function ManualPicker({
   videoUrl,
@@ -174,6 +175,7 @@ export function ManualPicker({
         )}
         {box && !drawing && <Button variant="ghost" onClick={() => setBox(null)}>Limpar área</Button>}
       </div>
+      <p className="text-xs text-muted-foreground">O print do quadro e da área é feito na maior resolução disponível do vídeo, não na do player.</p>
 
       {captured.length > 0 && (
         <div className="grid gap-3 rounded-xl border bg-muted/30 p-3">

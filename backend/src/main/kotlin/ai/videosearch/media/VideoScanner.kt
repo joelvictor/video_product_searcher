@@ -82,8 +82,27 @@ class VideoScanner {
         }
     }
 
-    /** Extrai quadros nos tempos pedidos (modo manual), em resolução cheia (até 1280 px de largura). */
-    fun framesAt(video: Path, times: List<Double>): List<ByteArray> {
+    /** Largura e altura já com a rotação aplicada (vídeo de celular gravado em pé). */
+    fun dimensions(video: Path): Pair<Int, Int>? = runCatching {
+        val out = ProcessRunner.check(
+            listOf(
+                ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:stream_side_data=rotation",
+                "-of", "default=nw=1", video.toString(),
+            ),
+            Duration.ofSeconds(30),
+        )
+        val values = out.lines().mapNotNull { l -> l.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0].trim() to it[1].trim() } }.toMap()
+        val w = values["width"]!!.toInt()
+        val h = values["height"]!!.toInt()
+        val rotation = values["rotation"]?.toDoubleOrNull()?.toInt() ?: 0
+        if (Math.floorMod(rotation, 180) == 90) h to w else w to h
+    }.getOrNull()
+
+    /**
+     * Extrai quadros nos tempos pedidos. Com [maxWidth] o quadro é reduzido; sem ele sai na resolução nativa do arquivo,
+     * em JPEG de qualidade máxima (é o que vira o recorte da área escolhida).
+     */
+    fun framesAt(video: Path, times: List<Double>, maxWidth: Int? = 1280): List<ByteArray> {
         val dir = Files.createTempDirectory("vps-at")
         try {
             return times.mapIndexed { i, t ->
@@ -91,7 +110,9 @@ class VideoScanner {
                 ProcessRunner.check(
                     listOf(
                         ffmpeg, "-y", "-v", "error", "-ss", "%.3f".format(java.util.Locale.ROOT, t.coerceAtLeast(0.0)), "-i", video.toString(),
-                        "-frames:v", "1", "-vf", "scale='min(1280,iw)':-2", "-q:v", "2", out.toString(),
+                        "-frames:v", "1",
+                        *(if (maxWidth != null) arrayOf("-vf", "scale='min($maxWidth,iw)':-2", "-q:v", "2") else arrayOf("-q:v", "1")),
+                        out.toString(),
                     ),
                     Duration.ofSeconds(60),
                 )

@@ -25,6 +25,7 @@ class SearchFlowTest {
     @Inject lateinit var pipeline: SearchPipeline
     @Inject lateinit var analyzer: FakeAnalyzer
     @Inject lateinit var search: FakeSearch
+    @Inject lateinit var storage: ai.videosearch.storage.MediaStorage
 
     private val auth = "Bearer senha-de-teste"
 
@@ -33,6 +34,7 @@ class SearchFlowTest {
     @BeforeEach
     fun stores() {
         analyzer.calls.clear()
+        pipeline.batchSize = 8
         search.results.clear()
         search.visualCalls.clear()
         search.visualResults = emptyList()
@@ -41,12 +43,21 @@ class SearchFlowTest {
             .put("/api/stores/$amazon/credential").then().statusCode(200).body("configured", equalTo(true))
     }
 
-    private fun upload(mode: String): UUID {
+    private fun upload(mode: String, hq: Pair<Int, Int>? = null): UUID {
         val video = testVideo(6)
         try {
             val id = api().multiPart("file", video.toFile(), "video/mp4").multiPart("mode", mode)
                 .post("/api/searches").then().statusCode(201).extract().path<String>("id")
-            return UUID.fromString(id)
+            val uuid = UUID.fromString(id)
+            if (hq != null) {
+                // cópia em alta já baixada em segundo plano, como acontece com link de rede social
+                val file = ai.videosearch.support.rescaled(video, hq.first, hq.second)
+                val key = "${SearchPipeline.base(uuid)}/video_hq.mp4"
+                storage.putFile(key, file)
+                file.parent.toFile().deleteRecursively()
+                io.quarkus.narayana.jta.QuarkusTransaction.requiringNew().run { Search.findById(uuid)!!.hqVideoKey = key }
+            }
+            return uuid
         } finally {
             video.parent.toFile().deleteRecursively()
         }
@@ -126,6 +137,40 @@ class SearchFlowTest {
         assertEquals("https://www.amazon.com.br/dp/B0BOLSA001?tag=conta-20", item["affiliateUrl"])
         assertTrue(search.visualCalls.single().jpeg.isNotEmpty())
         assertEquals(listOf(1.0), (item["timestamps"] as List<*>).map { (it as Number).toDouble() })
+    }
+
+    @Test
+    fun `area marcada e produtos sao recortados da copia em resolucao maxima`() {
+        assumeTrue(ffmpegAvailable(), "ffmpeg ausente")
+        analyzer.respond = { emptyList() }
+        search.visualResults = listOf(SearchHit("Bolsa de palha", "https://www.amazon.com.br/Bolsa/dp/B0BOLSA001"))
+        val id = upload("MANUAL", hq = 1080 to 1920) // o player toca 360x640
+        pipeline.process(id)
+        pipeline.analyzeManual(id, """[{"time":1.0,"box":[200,200,800,800]}]""")
+
+        // a IA recebe a área reduzida para o limite dela; a busca visual e o recorte guardado saem da cópia 1080x1920
+        val forAi = ai.videosearch.media.FrameTools.read(analyzer.calls.single().frames.single().jpeg)
+        assertTrue(maxOf(forAi.width, forAi.height) <= SearchPipeline.AI_CROP_SIDE)
+        val crop = ai.videosearch.media.FrameTools.read(search.visualCalls.single().jpeg)
+        assertTrue(crop.width >= 640 && crop.height >= 1150, "recorte em alta: ${crop.width}x${crop.height}")
+        assertEquals("DONE", detail(id).getString("status"))
+    }
+
+    @Test
+    fun `modo automatico recorta o produto na copia em resolucao maxima`() {
+        assumeTrue(ffmpegAvailable(), "ffmpeg ausente")
+        search.visualResults = listOf(SearchHit("Vestido", "https://www.amazon.com.br/Vestido/dp/B0VESTI001"))
+        analyzer.respond = { input ->
+            listOf(DetectedProduct("Vestido", null, "vestido", "PRIMARY_FOCUS", "VISUAL_FASHION_ITEM", "moda", 0, listOf(0, 0, 500, 500), 0.9))
+                .takeIf { input.frames.isNotEmpty() } ?: emptyList()
+        }
+        pipeline.batchSize = 50
+        val id = upload("AUTO", hq = 1080 to 1920)
+        pipeline.process(id)
+        assertEquals("DONE", detail(id).getString("status"))
+        val crop = ai.videosearch.media.FrameTools.read(search.visualCalls.first().jpeg)
+        // metade da largura de 1080 mais a margem; a varredura (até 960 px) daria no máximo uns 200 px aqui
+        assertTrue(crop.width >= 540, "recorte em alta: ${crop.width}x${crop.height}")
     }
 
     @Test

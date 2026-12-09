@@ -22,3 +22,13 @@ fun testVideo(seconds: Int = 6): Path {
     check(p.waitFor() == 0) { out }
     return file
 }
+
+/** Mesma imagem em outra resolução (simula a cópia em alta de um link de rede social). */
+fun rescaled(video: Path, width: Int, height: Int): Path {
+    val out = Files.createTempDirectory("vps-test-hq").resolve("hq.mp4")
+    val p = ProcessBuilder("ffmpeg", "-y", "-v", "error", "-i", video.toString(), "-an", "-vf", "scale=$width:$height", "-pix_fmt", "yuv420p", out.toString())
+        .redirectErrorStream(true).start()
+    val log = p.inputStream.bufferedReader().readText()
+    check(p.waitFor() == 0) { log }
+    return out
+}

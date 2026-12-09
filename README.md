@@ -26,6 +26,11 @@ vídeo (upload ou link) ──► download isolado (yt-dlp) ──► varredura 
 - **Modo manual.** O painel mostra o vídeo. O usuário pausa, captura o quadro e, se quiser, arrasta sobre o produto
   para marcar a área. Só esses quadros vão para a IA. Uma área marcada em que a IA não reconheça nada ainda vira busca
   por imagem do recorte. O modo manual também pode ser usado depois de uma busca automática, para completar.
+- **Recortes em resolução máxima.** O player e a varredura usam uma cópia leve (até 720p). Para links de redes sociais,
+  logo depois desse download a maior resolução disponível (só a imagem, sem áudio) é baixada em segundo plano. O print
+  da área marcada (manual) e o recorte de cada produto (automático) são tirados nessa cópia, no mesmo instante do
+  vídeo; a área vai normalizada (0..1000), então vale para qualquer resolução. Upload e link direto já são o arquivo
+  original. Se a cópia em alta não ficar pronta em `VPS_HQ_WAIT`, o recorte usa a cópia leve.
 - **Fala.** A fala é transcrita uma vez, em CPU, pelo whisper.cpp (embutido na imagem Docker), e vai como texto para
   todos os lotes. Sem whisper.cpp, o Gemini transcreve; o DeepSeek não ouve áudio.
 - **Lojas e links.** Igual ao StoryShop: Rota A procura o produto em cada loja ativada (`site:dominio consulta`), em
@@ -97,6 +102,7 @@ Testes: `cd backend && ./gradlew test` (usa o Postgres local, `DB_URL`/`DB_USER`
 | `VPS_MAX_PRODUCTS` | `25` | Máximo de produtos por busca |
 | `VPS_ALLOWED_DOMAINS` | redes listadas acima | Sites baixados pelo yt-dlp; outros links só se forem arquivo de vídeo direto |
 | `VPS_MAX_DURATION_SECONDS` / `VPS_MAX_DOWNLOAD_BYTES` | `900` / 300 MB | Limites do vídeo |
+| `VPS_HQ_MAX_DOWNLOAD_BYTES` / `VPS_HQ_WAIT` | 1 GB / `180s` | Cópia em resolução máxima (links de redes sociais) usada nos recortes, e quanto o recorte espera por ela |
 | `VPS_MEDIA_RETENTION` | `24h` | Tempo que o vídeo original fica guardado para o modo manual |
 | `VPS_WHISPER_MODEL` | `/models/ggml-base.bin` na imagem | Modelo do whisper.cpp; vazio desliga a transcrição local |
 

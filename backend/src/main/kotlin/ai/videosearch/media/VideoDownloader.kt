@@ -55,21 +55,35 @@ class VideoDownloader {
     @ConfigProperty(name = "vps.download.timeout", defaultValue = "240s")
     lateinit var timeout: Duration
 
+    @ConfigProperty(name = "vps.download.hq-max-bytes", defaultValue = "1073741824")
+    var hqMaxBytes: Long = 1_073_741_824
+
     fun download(rawUrl: String): DownloadedVideo {
         val uri = validate(rawUrl)
         return if (isSocial(uri.host, allowedDomains)) viaYtDlp(uri.toString()) else direct(uri)
     }
 
-    private fun viaYtDlp(url: String): DownloadedVideo {
+    /**
+     * Baixa só a imagem (sem áudio) na maior resolução que a rede oferece, para recortar as áreas escolhidas.
+     * Devolve null quando o link não é de rede social (upload e link direto já são o arquivo original).
+     */
+    fun downloadBest(rawUrl: String): Path? {
+        val uri = validate(rawUrl)
+        if (!isSocial(uri.host, allowedDomains)) return null
+        return viaYtDlp(uri.toString(), best = true).file
+    }
+
+    private fun viaYtDlp(url: String, best: Boolean = false): DownloadedVideo {
         val dir = Files.createTempDirectory("vps-dl")
+        val limit = if (best) hqMaxBytes else maxBytes
+        val format = if (best) bestFormat(hqMaxBytes) else listOf("-f", "bv*[height<=720]+ba/b[height<=720]/bv*+ba/b", "--merge-output-format", "mp4")
         val cmd = listOf(
             ytdlp, "--ignore-config", "--no-playlist", "--no-cache-dir", "--no-progress", "--no-warnings",
             "--restrict-filenames", "--no-mtime", "--socket-timeout", "20", "--retries", "2",
-            "--max-filesize", maxBytes.toString(),
+            "--max-filesize", limit.toString(),
             "--match-filter", matchFilter(maxDuration),
-            "-f", "bv*[height<=720]+ba/b[height<=720]/bv*+ba/b",
-            "--merge-output-format", "mp4",
-            "--write-info-json",
+        ) + format + listOfNotNull(
+            "--write-info-json".takeUnless { best },
             "-o", dir.resolve("video.%(ext)s").toString(),
             "--", url,
         )
@@ -198,6 +212,15 @@ class VideoDownloader {
         private val PASS_ENV = setOf("PATH", "LANG", "LC_ALL", "TZ", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS")
 
         /** Sem ao vivo e até N segundos; `<=?` deixa passar quando o site não informa a duração. O yt-dlp não aceita parênteses. */
+        /**
+         * Maior resolução primeiro (depois fps e bitrate), só a faixa de vídeo; `<?` aceita quando o site não informa o tamanho,
+         * e o `--max-filesize` segura o resto.
+         */
+        fun bestFormat(maxBytes: Long) = listOf(
+            "-S", "res,fps,br",
+            "-f", "bv*[filesize<?$maxBytes][filesize_approx<?$maxBytes]/b[filesize<?$maxBytes][filesize_approx<?$maxBytes]/bv*/b",
+        )
+
         fun matchFilter(maxDuration: Int) = "!is_live & duration <=? $maxDuration"
 
         /** Só http(s) público; recusa hosts internos (localhost, rede privada, metadados de nuvem). */

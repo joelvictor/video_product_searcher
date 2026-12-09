@@ -33,8 +33,11 @@ import java.util.concurrent.Semaphore
 /** Quadro escolhido no modo manual: tempo no vídeo e, opcionalmente, a área do produto ([ymin, xmin, ymax, xmax] 0..1000). */
 data class ManualFrame(val time: Double = 0.0, val box: List<Int>? = null)
 
-/** Quadro pronto para a IA, com o que é preciso para gravar o item depois. */
-private class PreparedFrame(val time: Double, val jpeg: ByteArray, val key: String, val userBox: Boolean)
+/**
+ * Quadro pronto para a IA, com o que é preciso para gravar o item depois.
+ * [hiRes] é a mesma região em resolução máxima: as caixas que a IA devolve (relativas a [jpeg]) são recortadas nela.
+ */
+private class PreparedFrame(val time: Double, val jpeg: ByteArray, val key: String, val userBox: Boolean, var hiRes: ByteArray? = null)
 
 /**
  * Fluxo de uma busca (mesmo desenho do pipeline do StoryShop: baixar, pré-processar, IA, busca, link afiliado):
@@ -54,6 +57,7 @@ class SearchPipeline {
     @Inject lateinit var analyzer: ProductAnalyzer
     @Inject lateinit var resolver: OfferResolver
     @Inject lateinit var mediaUrls: SignedMediaUrls
+    @Inject lateinit var hiRes: HiResVideos
     @Inject lateinit var mapper: com.fasterxml.jackson.databind.ObjectMapper
 
     @ConfigProperty(name = "vps.download.max-duration", defaultValue = "900")
@@ -115,7 +119,7 @@ class SearchPipeline {
         val s = QuarkusTransaction.requiringNew().call { Search.findById(searchId) } ?: return
         if (s.status != SearchStatus.RECEIVED) return
         guarded(searchId) {
-            val key = s.videoKey ?: download(searchId, s.sourceUrl!!)
+            val key = s.videoKey ?: download(searchId, s.sourceUrl!!).also { hiRes.prefetch(searchId) }
             val video = storage.path(key)
             if (!scanner.hasVideoStream(video)) throw DownloadException("O arquivo enviado não é um vídeo.")
             val duration = scanner.duration(video)
@@ -131,19 +135,20 @@ class SearchPipeline {
         val frames: List<ManualFrame> = mapper.readValue(payload, object : com.fasterxml.jackson.core.type.TypeReference<List<ManualFrame>>() {})
         guarded(searchId) {
             val s = QuarkusTransaction.requiringNew().call { Search.findById(searchId)!! }
-            val video = storage.path(s.videoKey!!)
             val end = (s.durationSeconds ?: Double.MAX_VALUE) - 0.05
-            progress(searchId, "Extraindo ${frames.size} quadro(s)")
-            val jpegs = scanner.framesAt(video, frames.map { it.time.coerceIn(0.0, end.coerceAtLeast(0.0)) })
+            progress(searchId, "Capturando ${frames.size} quadro(s) na maior resolução")
+            // o print de cada quadro (e da área marcada) sai da cópia em resolução máxima, no mesmo instante do player
+            val source = hiRes.source(searchId)
+            val natives = scanner.framesAt(source, frames.map { it.time.coerceIn(0.0, end.coerceAtLeast(0.0)) }, maxWidth = null)
             val prepared = frames.mapIndexed { i, f ->
-                val full = jpegs[i]
                 val ms = (f.time * 1000).toLong()
                 val box = f.box?.takeIf { it.size == 4 }
                 // com área marcada, a IA recebe só o recorte: o produto escolhido vira o assunto do quadro
-                val jpeg = if (box != null) FrameTools.crop(full, box, margin = 0.02) else full
+                val native = if (box != null) FrameTools.crop(natives[i], box, margin = 0.02) else natives[i]
+                val forAi = FrameTools.fit(native, if (box != null) AI_CROP_SIDE else AI_FRAME_SIDE)
                 val key = "${base(searchId)}/manual/t${ms}_${UUID.randomUUID().toString().take(6)}.jpg"
-                storage.put(key, jpeg)
-                PreparedFrame(f.time, jpeg, key, box != null)
+                storage.put(key, if (box != null) native else forAi)
+                PreparedFrame(f.time, forAi, key, box != null, native)
             }
             val transcript = s.transcript
             analyzeAndPersist(searchId, prepared, transcript, s.caption, SearchMode.MANUAL)
@@ -220,9 +225,10 @@ class SearchPipeline {
         val products = ProductMerger.rank(ProductMerger.merge(sightings + manualFallback), maxProducts)
         progress(searchId, "Buscando ${products.size} produto(s) nas lojas")
 
+        captureHiRes(searchId, products.map { frames[it.best.frame] })
         val crops = products.map { m ->
             val frame = frames[m.best.frame]
-            val crop = FrameTools.crop(frame.jpeg, m.product.box)
+            val crop = FrameTools.crop(frame.hiRes ?: frame.jpeg, m.product.box)
             val key = "${base(searchId)}/crops/${UUID.randomUUID()}.jpg"
             storage.put(key, crop)
             key to crop
@@ -246,6 +252,20 @@ class SearchPipeline {
             s.framesAnalyzed = (if (origin == SearchMode.AUTO) 0 else s.framesAnalyzed ?: 0) + frames.size
             s.touch(SearchStatus.DONE, if (products.isEmpty()) "Nenhum produto identificado nesses quadros" else null)
         }
+    }
+
+    /**
+     * Quadros da varredura automática saem reduzidos; antes de recortar os produtos, os quadros escolhidos são
+     * capturados de novo, no mesmo instante, na cópia em resolução máxima. Se falhar, o recorte usa o quadro reduzido.
+     */
+    private fun captureHiRes(searchId: UUID, frames: List<PreparedFrame>) {
+        val missing = frames.filter { it.hiRes == null }.distinct()
+        if (missing.isEmpty()) return
+        progress(searchId, "Capturando ${missing.size} produto(s) na maior resolução")
+        runCatching {
+            val source = hiRes.source(searchId)
+            scanner.framesAt(source, missing.map { it.time }, maxWidth = null).forEachIndexed { i, jpeg -> missing[i].hiRes = jpeg }
+        }.onFailure { log.warnf("captura em alta da busca %s falhou, recorte no quadro reduzido: %s", searchId, it.message) }
     }
 
     private fun analyzeWithRetry(input: AnalysisInput) =
@@ -326,6 +346,9 @@ class SearchPipeline {
     companion object {
         const val MIN_CONFIDENCE = 0.5
         const val MAX_MANUAL_FRAMES = 12
+        /** Lado maior das cópias que vão para a IA (o recorte guardado e o da busca visual ficam na resolução nativa). */
+        const val AI_CROP_SIDE = 1600
+        const val AI_FRAME_SIDE = 1280
         val VIDEO_EXT = setOf("mp4", "mov", "webm", "mkv", "m4v")
         fun base(id: UUID) = "searches/$id"
         fun videoKey(id: UUID, ext: String) = "${base(id)}/video.$ext"

@@ -80,4 +80,22 @@ class MediaUtilsTest {
     fun `bloqueio de robo do YouTube tem mensagem propria`() {
         assertTrue(VideoDownloader.explain("ERROR: [youtube] x: Sign in to confirm you're not a bot").contains("YouTube"))
     }
+
+    @Test
+    fun `copia para a IA cabe no lado maior e recorte sai com qualidade alta`() {
+        val img = java.awt.image.BufferedImage(3000, 1500, java.awt.image.BufferedImage.TYPE_INT_RGB)
+        val jpeg = FrameTools.toJpeg(img)
+        val small = FrameTools.read(FrameTools.fit(jpeg, 1600))
+        assertEquals(1600, small.width)
+        assertEquals(800, small.height)
+        assertTrue(FrameTools.fit(FrameTools.toJpeg(java.awt.image.BufferedImage(300, 200, 1)), 1600).let { FrameTools.read(it).width == 300 })
+    }
+
+    @Test
+    fun `copia em alta pede a maior resolucao, so o video, dentro do limite`() {
+        val args = VideoDownloader.bestFormat(1000)
+        assertEquals(listOf("-S", "res,fps,br"), args.take(2))
+        assertTrue(args[3].startsWith("bv*[filesize<?1000][filesize_approx<?1000]/"))
+        assertFalse(args[3].contains("+ba"), "sem áudio: o recorte só precisa da imagem")
+    }
 }
